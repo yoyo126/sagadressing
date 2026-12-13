@@ -388,6 +388,7 @@
     document.getElementById('csvFraisAnnexesNote').value = '';
     document.getElementById('importResult').innerHTML = '';
     ANALYSE = null;
+    SEANCES = []; SEANCE_ACTIVE = 0; SEANCES_FAITES = {};
   }
 
   /* ============ Import d'un export Whatnot ============
@@ -396,6 +397,11 @@
      cliente appartient chaque lettre, et où vont les ventes sans lettre. */
 
   var ANALYSE = null;
+
+  /* Un export Whatnot peut contenir plusieurs lives : SEANCES les porte tous,
+     SEANCE_ACTIVE celui qu'on prépare, SEANCES_FAITES ceux déjà créés — pour
+     ne pas les importer deux fois et pour savoir quand on a fini. */
+  var SEANCES = [], SEANCE_ACTIVE = 0, SEANCES_FAITES = {};
 
   function eurPrecis(n) { return sagaEUR(n); }
 
@@ -406,11 +412,17 @@
      clientes en « S » y figurent séparément, et c'est vous qui dites laquelle
      a vendu ce soir-là. Whatnot, lui, ne sait écrire qu'une lettre. */
   function optionsDressings(selection, lettresDuFichier) {
-    var vues = [], html = '';
+    /* `codes` sert à ne pas redemander un code déjà porté : une cliente est
+       identifiée par sa clé (« fanny-fb »), jamais par son code, si bien que
+       « FB » n’était trouvé nulle part dans la liste des clés. L’import
+       ajoutait alors « aucune cliente ne porte ce code » — en dernier, donc
+       sélectionné — et le dressing repartait vide alors que Fanny le portait. */
+    var vues = [], codes = [], html = '';
     sagaListeClientes().forEach(function (c) {
       var id = c.key || c.lettre;
       if (!id || vues.indexOf(id) !== -1) return;
       vues.push(id);
+      if (c.lettre) codes.push(String(c.lettre).toUpperCase());
       html += '<option value="' + sagaEchapper(id) + '"'
         + (id === selection || c.lettre === selection ? ' selected' : '') + '>'
         + sagaEchapper(c.prenom) + ' (' + sagaEchapper(c.lettre) + ')</option>';
@@ -419,7 +431,7 @@
        c'est une question. On l'affiche sans valeur, pour que l'import
        s'arrête dessus au lieu de créer des ventes qui n'iraient à personne. */
     (lettresDuFichier || []).forEach(function (l) {
-      if (!l || vues.indexOf(l) !== -1) return;
+      if (!l || vues.indexOf(l) !== -1 || codes.indexOf(String(l).toUpperCase()) !== -1) return;
       vues.push(l);
       html += '<option value=""' + (l === selection ? ' selected' : '') + '>'
         + '« ' + sagaEchapper(l) +' » — aucune cliente ne porte ce code</option>';
@@ -491,16 +503,88 @@
         + 'Fichier illisible</div><p class="card-note">Le fichier n\'a pas pu être ouvert.</p></div>';
     };
     lecteur.onload = function (e) {
-      ANALYSE = sagaAnalyserWhatnot(e.target.result);
+      SEANCES = sagaSeancesWhatnot(e.target.result);
+      SEANCES_FAITES = {};
+      ANALYSE = SEANCES[0].analyse;
       if (ANALYSE.erreur) {
         zone.innerHTML = '<div class="info-card"><div class="info-card-title">'
           + 'Import impossible</div><p class="card-note">' + sagaEchapper(ANALYSE.erreur) + '</p></div>';
-        ANALYSE = null;
+        ANALYSE = null; SEANCES = [];
         return;
       }
+      /* Plusieurs lives dans le fichier : on les montre avant de préparer
+         quoi que ce soit, chacun ayant sa date, ses giveaways et ses codes. */
+      if (SEANCES.length > 1) { SEANCE_ACTIVE = -1; renderChoixSeances(); return; }
+      SEANCE_ACTIVE = 0;
       renderAnalyse();
     };
     lecteur.readAsText(fichier, 'utf-8');
+  }
+
+  /* ============ Plusieurs lives dans un fichier ============
+     Whatnot exporte une période de revenus, pas un live. Tout importer d'un
+     bloc mettait les deux lives de la journée sur une seule fiche : une seule
+     date, et les giveaways du soir répartis au prorata sur des clientes qui
+     n'avaient vendu que l'après-midi. On les prépare donc un par un. */
+  function renderChoixSeances() {
+    var reste = SEANCES.filter(function (x, i) { return !SEANCES_FAITES[i]; }).length;
+    var html = '<div class="info-card">'
+      + '<div class="info-card-title">' + SEANCES.length + ' lives dans ce fichier</div>'
+      + '<p class="card-note">Whatnot exporte une période de revenus, pas un live. Ces ventes '
+      + 'sont séparées par plus de ' + SAGA_ECART_LIVES + ' minutes sans aucune vente : ce sont '
+      + 'des lives différents. Préparez-les l\'un après l\'autre — chacun garde ainsi sa date, '
+      + 'ses frais annexes et ses giveaways répartis entre les seules clientes qui y ont vendu.'
+      + (reste < SEANCES.length
+          ? ' <strong>' + (reste ? 'Il en reste ' + reste + ' à importer.' : 'Tous sont importés.') + '</strong>'
+          : '')
+      + '</p></div>';
+
+    html += '<div class="table-scroll" style="margin-top:14px;"><table><thead><tr>'
+      + '<th>Live</th><th>Horaires</th><th class="num">Ventes</th><th class="num">CA encaissé</th>'
+      + '<th>Codes de dressing</th><th></th></tr></thead><tbody>';
+
+    SEANCES.forEach(function (x, i) {
+      var a = x.analyse;
+      var codes = a.parLettre.map(function (g) {
+        return g.lettre ? sagaEchapper(g.lettre) : '<span class="muted">sans code</span>';
+      }).join(' · ') || '<span class="muted">—</span>';
+      var fait = SEANCES_FAITES[i];
+      html += '<tr>'
+        + '<td><strong>Live ' + (i + 1) + '</strong>'
+        + '<div class="muted" style="font-size:.78rem;">' + sagaDateLongue(a.date) + '</div></td>'
+        + '<td class="tabular">' + x.heureDebut + ' → ' + x.heureFin + '</td>'
+        + '<td class="num tabular">' + a.ventes.length + '</td>'
+        + '<td class="num tabular">' + eurPrecis(a.totalVentes) + '</td>'
+        + '<td>' + codes + '</td>'
+        + '<td style="text-align:right; white-space:nowrap;">'
+        + (fait
+            ? '<span class="chip good">Importé</span>'
+              + '<div class="muted" style="font-size:.76rem; margin-top:3px;">' + sagaEchapper(fait) + '</div>'
+            : '<button class="btn btn-secondary btn-sm" onclick="choisirSeance(' + i + ')">Préparer ce live</button>')
+        + '</td></tr>';
+    });
+    html += '</tbody></table></div>'
+      + '<div style="display:flex; gap:10px; margin-top:16px;">'
+      + '<button class="btn btn-ghost btn-sm" onclick="toggleImport()">Fermer</button></div>';
+
+    document.getElementById('importResult').innerHTML = html;
+  }
+
+  function choisirSeance(i) {
+    if (!SEANCES[i] || SEANCES_FAITES[i]) return;
+    SEANCE_ACTIVE = i;
+    ANALYSE = SEANCES[i].analyse;
+    renderAnalyse();
+  }
+
+  /* Titre par défaut : avec plusieurs lives le même jour, « Live du 10
+     décembre » les rendrait indistinguables dans la liste. */
+  function titreImport() {
+    var saisi = document.getElementById('csvSession').value.trim();
+    if (saisi) return saisi;
+    var base = 'Live du ' + sagaDateLongue(ANALYSE.date);
+    var x = SEANCES[SEANCE_ACTIVE];
+    return (SEANCES.length > 1 && x) ? base + ' — ' + x.heureDebut : base;
   }
 
   function renderAnalyse() {
@@ -509,6 +593,16 @@
     LETTRES_IMPORT = lettres;
     var sansLettre = a.parLettre.filter(function (g) { return !g.lettre; })[0];
     var html = '';
+
+    if (SEANCES.length > 1) {
+      var x = SEANCES[SEANCE_ACTIVE];
+      html += '<div class="alert-bar" style="margin-bottom:14px;">'
+        + '<span>Live <strong>' + (SEANCE_ACTIVE + 1) + ' sur ' + SEANCES.length + '</strong> '
+        + 'de ce fichier · ' + x.heureDebut + ' → ' + x.heureFin
+        + ' — les frais annexes saisis plus haut ne valent que pour celui-ci.</span>'
+        + '<button class="btn btn-ghost btn-sm alert-action" onclick="renderChoixSeances()">Revenir à la liste</button>'
+        + '</div>';
+    }
 
     if (!a.ventes.length) {
       var motif = a.doublons.length
@@ -640,7 +734,7 @@
     }
 
     var live = sagaLiveDepuisWhatnot(ANALYSE, {
-      titre: document.getElementById('csvSession').value.trim(),
+      titre: titreImport(),
       categorie: document.getElementById('csvCategorie').value.trim(),
       fraisAnnexes: parseFloat(document.getElementById('csvFraisAnnexes').value) || 0,
       fraisAnnexesNote: document.getElementById('csvFraisAnnexesNote').value.trim()
@@ -652,6 +746,24 @@
 
     sagaTracer('Import Whatnot', live.titre,
       ANALYSE.ventes.length + ' ventes · ' + eurPrecis(ANALYSE.totalVentes));
+
+    /* Tant qu'il reste un live dans le fichier, on ne quitte pas la page :
+       refaire « choisir le fichier » entre deux lives du même export était
+       le geste de trop. */
+    if (SEANCES.length > 1) {
+      SEANCES_FAITES[SEANCE_ACTIVE] = live.titre;
+      var reste = SEANCES.filter(function (x, i) { return !SEANCES_FAITES[i]; }).length;
+      if (reste) {
+        document.getElementById('csvSession').value = '';
+        document.getElementById('csvFraisAnnexes').value = '';
+        document.getElementById('csvFraisAnnexesNote').value = '';
+        ANALYSE = null;
+        SEANCE_ACTIVE = -1;
+        renderChoixSeances();
+        document.getElementById('importResult').scrollIntoView({ block: 'nearest' });
+        return;
+      }
+    }
     sagaNaviguer('live.html?l=' + encodeURIComponent(live.id));
   }
 

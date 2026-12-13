@@ -1398,6 +1398,23 @@ function sagaDateWhatnot(txt) {
   return m[3] + '-' + ('0' + (i + 1)).slice(-2) + '-' + ('0' + m[1]).slice(-2);
 }
 
+/* « 28 juil. 2026, 23:43:39 » → « 23h43 ». */
+function sagaHeureWhatnot(txt) {
+  var m = String(txt).match(/(\d{1,2}):(\d{2})/);
+  return m ? (('0' + m[1]).slice(-2) + 'h' + m[2]) : '';
+}
+
+/* Même date, en minutes, pour mesurer le silence entre deux ventes.
+   `null` si la ligne n'est pas datée : on ne devine pas. */
+function sagaInstantWhatnot(txt) {
+  var jour = sagaDateWhatnot(txt);
+  if (!jour) return null;
+  var p = jour.split('-');
+  var h = String(txt).match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  return Date.UTC(+p[0], +p[1] - 1, +p[2],
+                  h ? +h[1] : 0, h ? +h[2] : 0, (h && h[3]) ? +h[3] : 0) / 60000;
+}
+
 /* Code de dressing dans « PDD 5€ F #12 » ou « PDD 5€ CA #12 » ;
    vide si la vente n'en porte pas. Un code de deux ou trois lettres n'est
    retenu que s'il correspond à une cliente connue : sans cela, un mot collé
@@ -1432,7 +1449,9 @@ function sagaCommandesImportees() {
 
 /* Analyse d'un export : ne touche à rien, se contente de dire ce qu'il contient. */
 function sagaAnalyserWhatnot(texte) {
-  var lignes = sagaLireCSV(texte);
+  /* Un tableau de lignes déjà lues est accepté tel quel : c'est ce que passe
+     sagaSeancesWhatnot quand un fichier contient plusieurs lives. */
+  var lignes = Array.isArray(texte) ? texte : sagaLireCSV(texte);
   if (lignes.length < 2) return { erreur: 'Fichier vide ou illisible.' };
 
   var entetes = lignes[0].map(function (h) { return h.trim().toLowerCase(); });
@@ -1508,6 +1527,68 @@ function sagaAnalyserWhatnot(texte) {
     totalVentes: sagaCentimes(ventes.reduce(function (s, v) { return s + v.montant; }, 0)),
     totalGiveaways: sagaCentimes(giveaways.reduce(function (s, g) { return s + g.montant; }, 0))
   };
+}
+
+/* ============ Un fichier, plusieurs lives ============
+   Whatnot n'exporte pas un live mais une période de revenus : un même fichier
+   contient souvent les deux lives de la journée, celui de l'après-midi et
+   celui du soir. Importé d'un bloc, tout atterrissait sur un seul live — une
+   seule date, et surtout les giveaways du soir répartis au prorata sur des
+   clientes qui n'avaient vendu que l'après-midi.
+
+   On coupe sur le silence : au-delà de SAGA_ECART_LIVES minutes sans une
+   seule vente, c'est un autre live. Les virements (PAYOUT) ne comptent pas —
+   ils tombent justement entre deux lives et n'appartiennent à aucun.
+
+   Renvoie toujours un tableau, d'un seul élément quand il n'y a qu'un live :
+   l'écran d'import n'a ainsi qu'un seul chemin à suivre. */
+var SAGA_ECART_LIVES = 90;
+
+function sagaSeancesWhatnot(texte) {
+  var lignes = sagaLireCSV(texte);
+  function entier() { return [{ analyse: sagaAnalyserWhatnot(texte) }]; }
+  if (lignes.length < 2) return entier();
+
+  var entetes = lignes[0].map(function (h) { return h.trim().toLowerCase(); });
+  var iDate = entetes.indexOf('date de création');
+  var iType = entetes.indexOf('type de transaction');
+  if (iDate === -1) return entier();
+
+  var corps = lignes.slice(1).filter(function (r) {
+    return r.some(function (c) { return String(c).trim() !== ''; });
+  });
+
+  var datees = corps.map(function (r) {
+    return {
+      r: r, t: sagaInstantWhatnot(r[iDate]),
+      vente: iType === -1 || String(r[iType]).trim().toUpperCase() === 'SALES'
+    };
+  });
+
+  // Une seule ligne sans date suffit à rendre le découpage faux : on renonce.
+  if (datees.some(function (d) { return d.t === null; })) return entier();
+
+  var ventes = datees.filter(function (d) { return d.vente; });
+  if (ventes.length < 2) return entier();
+  ventes.sort(function (a, b) { return a.t - b.t; });
+
+  var groupes = [[ventes[0]]];
+  for (var i = 1; i < ventes.length; i++) {
+    if (ventes[i].t - ventes[i - 1].t > SAGA_ECART_LIVES) groupes.push([]);
+    groupes[groupes.length - 1].push(ventes[i]);
+  }
+  if (groupes.length < 2) return entier();
+
+  return groupes.map(function (g) {
+    /* L'export va du plus récent au plus ancien : on lui rend cet ordre, pour
+       que chaque morceau se lise exactement comme le fichier d'origine. */
+    var corpsG = g.map(function (d) { return d.r; }).slice().reverse();
+    return {
+      analyse: sagaAnalyserWhatnot([lignes[0]].concat(corpsG)),
+      heureDebut: sagaHeureWhatnot(g[0].r[iDate]),
+      heureFin: sagaHeureWhatnot(g[g.length - 1].r[iDate])
+    };
+  });
 }
 
 /* Coût des giveaways réparti au prorata des ventes de chaque dressing.
@@ -2429,9 +2510,15 @@ function sagaHorodatage(iso) {
 
 /* ============ Versions du CRM ============
    Historique des évolutions, consultable depuis Paramètres. */
-var SAGA_VERSION = '1.30.0';
+var SAGA_VERSION = '1.31.0';
 
 var SAGA_VERSIONS = [
+  { version: '1.31.0', date: '2026-12-13', titre: 'Un export Whatnot contenant deux lives se sépare tout seul', points: [
+    'Whatnot n’exporte pas un live mais une période de revenus : le fichier du 10 décembre contenait les deux lives de la journée, celui de l’après-midi et celui du soir. Importé d’un bloc, tout atterrissait sur une seule fiche — une seule date, et surtout les giveaways du soir répartis au prorata sur des clientes qui n’avaient vendu que l’après-midi.',
+    'L’import repère maintenant les lives d’un même fichier : au-delà de 90 minutes sans une seule vente, c’est un autre live. Il les annonce avec leurs horaires, leur nombre de ventes, leur CA et leurs codes de dressing, et les prépare l’un après l’autre sans qu’il faille redéposer le fichier ni le découper à la main.',
+    'Chaque live garde ainsi sa date, ses propres frais annexes et ses giveaways répartis entre les seules clientes qui y ont vendu. Les lives du même jour reçoivent leur heure de début dans le titre, pour ne pas se confondre dans la liste.',
+    'Les virements Whatnot ne coupent rien : ils tombent souvent entre deux lives et n’appartiennent à aucun.'
+  ] },
   { version: '1.30.0', date: '2026-10-08', titre: 'L’apporteur d’affaires est payé sur la marge, et les remboursements se déduisent', points: [
     'La commission d’un apporteur était prélevée sur les ventes, au même titre que celle de Saga : elle sortait donc de la poche de la cliente, et son nom apparaissait sur les récapitulatifs qu’elle reçoit. Elle se calcule désormais sur la commission de Saga — comme pour un commercial — et n’apparaît plus nulle part côté cliente. Son taux ne peut plus modifier ce qui lui est reversé.',
     'Aucun montant déjà reversé ne change : aucune cliente n’avait d’apporteur enregistré, le terme valait zéro partout.',
