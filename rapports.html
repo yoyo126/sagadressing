@@ -132,6 +132,15 @@
           <div class="bar-chart" id="repChart"></div>
           <p class="card-note" style="margin-top:14px;" id="repChartNote">—</p>
         </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Factures</h2>
+            <span class="panel-link" id="facturesCompte" style="color:var(--ink-faint);">—</span>
+          </div>
+          <div id="facturesCorps"></div>
+          <p class="card-note" style="margin-top:12px;"><strong>La période choisie en haut porte sur la date de la vente</strong>, pas sur celle de la facture : sur « Tout », vous avez l’état complet. Les factures s’établissent chez Qonto ; le CRM retient seulement lesquelles sont parties, avec leur date et leur numéro. Le montant affiché est la commission Saga de la ligne, recalculée depuis les ventes — jamais un chiffre recopié. Une ligne se facture depuis la fiche de la cliente.</p>
+        </div>
       </div>
 
       <p class="footnote">Saga Dressing — CRM</p>
@@ -158,7 +167,7 @@
           cle: part.id, lettre: d.lettre,
           /* Le port des giveaways est plafonné par le contrat : c'est le
              montant déduit qui doit figurer au rapport, pas celui engagé. */
-          source: 'live', ventes: d.ca, giveaways: d.portGiveaway,
+          source: 'live', origine: 'live', ventes: d.ca, giveaways: d.portGiveaway,
           saga: d.commSaga, apporteur: d.commApporteur, net: d.net,
           fraisAnnexes: d.fraisAnnexes, marge: d.margeSaga, rembourses: d.rembourses,
           paye: d.paye, datePaiement: d.paye ? d.paiement.date : ''
@@ -174,7 +183,8 @@
       res.push({
         date: v.date, liveId: '', session: v.libelle,
         cliente: i.prenom, nom: i.nom, cle: idv, lettre: v.lettre,
-        source: 'direct', ventes: d.ventes, giveaways: 0,   // pas de giveaway hors Whatnot
+        source: 'direct', origine: 'direct', venteId: v.id,
+        ventes: d.ventes, giveaways: 0,   // pas de giveaway hors Whatnot
         saga: d.commSaga, apporteur: d.commApporteur, net: d.net,
         fraisAnnexes: 0, marge: d.margeSaga, rembourses: d.rembourses,
         paye: !!v.paye, datePaiement: v.datePaiement || ''
@@ -541,6 +551,7 @@
     }
 
     renderDetail(rows);
+    renderFactures(rows);
     applyColumnVisibility();
     renderChart(rows);
   }
@@ -589,6 +600,109 @@
         cell.style.display = hidden.indexOf(i) === -1 ? '' : 'none';
       });
     });
+  }
+
+  /* ---------- Récap chronologique des factures ----------
+     La facturation se note ligne par ligne sur la fiche de chaque cliente,
+     là où se note le règlement. Il manquait la vue d’ensemble : savoir ce
+     qui est parti et quand, sans ouvrir les fiches une par une.
+
+     Deux tableaux plutôt qu’une colonne de statut : ce qui est fait se lit
+     par date de facture, ce qui reste à faire par date de vente. Ce ne sont
+     pas les mêmes dates, et les mélanger ne dirait rien de clair. */
+  function renderFactures(rows) {
+    var faites = [], aFaire = [];
+    rows.forEach(function (v) {
+      var fa = sagaFactureDe(v.cle, v);
+      if (fa) faites.push({ v: v, f: fa });
+      else aFaire.push(v);
+    });
+
+    faites.sort(function (a, b) {
+      if (a.f.date !== b.f.date) return a.f.date < b.f.date ? 1 : -1;
+      return a.v.date < b.v.date ? 1 : -1;
+    });
+    aFaire.sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+
+    var totalFait = faites.reduce(function (n, x) { return n + x.v.saga; }, 0);
+    var totalReste = aFaire.reduce(function (n, v) { return n + v.saga; }, 0);
+
+    document.getElementById('facturesCompte').textContent =
+      faites.length + ' émise(s) · ' + aFaire.length + ' à faire';
+
+    function lienCliente(v) {
+      var fiche = sagaResoudreDressing(v.cle).cle;
+      return fiche ? 'cliente.html?c=' + encodeURIComponent(fiche) : '';
+    }
+
+    function objet(v) {
+      return sagaEchapper(v.session)
+        + (v.source === 'direct'
+            ? ' <span class="chip neutral" style="margin-left:6px;">Hors live</span>' : '');
+    }
+
+    var html = '';
+
+    if (!faites.length && !aFaire.length) {
+      document.getElementById('facturesCorps').innerHTML =
+        '<p class="card-note">Aucune vente sur la période choisie.</p>';
+      return;
+    }
+
+    html += '<div class="calc-recap" style="margin-bottom:16px;">'
+      + '<div class="calc-row"><span>Facturé sur la période</span>'
+      + '<span class="tabular">' + fmtEUR(totalFait) + '</span></div>'
+      + '<div class="calc-row total"><span>Reste à facturer</span>'
+      + '<span class="tabular">' + fmtEUR(totalReste) + '</span></div></div>';
+
+    if (aFaire.length) {
+      html += '<div class="panel-head" style="margin-bottom:10px;">'
+        + '<h2>Reste à facturer</h2>'
+        + '<span class="panel-link" style="color:var(--ink-faint);">'
+        + aFaire.length + ' ligne(s)</span></div>'
+        + '<div class="table-scroll"><table><thead><tr>'
+        + '<th>Date de la vente</th><th>Cliente</th><th>Objet</th><th class="num">Commission</th>'
+        + '</tr></thead><tbody>'
+        + aFaire.map(function (v) {
+            var lien = lienCliente(v);
+            return '<tr' + (lien ? ' data-href="' + lien + '"' : '') + '>'
+              + '<td>' + sagaDateFR(v.date) + '</td>'
+              + '<td><div class="name-cell"><span class="tag-avatar">'
+              + sagaEchapper(v.lettre) + '</span> ' + sagaEchapper(v.nom) + '</div></td>'
+              + '<td>' + objet(v) + '</td>'
+              + '<td class="num tabular"><strong>' + fmtEUR(v.saga) + '</strong></td></tr>';
+          }).join('')
+        + '</tbody></table></div>';
+    }
+
+    if (faites.length) {
+      html += '<div class="panel-head" style="margin:22px 0 10px;">'
+        + '<h2>Factures émises</h2>'
+        + '<span class="panel-link" style="color:var(--ink-faint);">'
+        + 'de la plus récente à la plus ancienne</span></div>'
+        + '<div class="table-scroll"><table><thead><tr>'
+        + '<th>Date de facture</th><th>N°</th><th>Cliente</th><th>Objet</th>'
+        + '<th>Date de la vente</th><th class="num">Montant</th>'
+        + '</tr></thead><tbody>'
+        + faites.map(function (x) {
+            var v = x.v, lien = lienCliente(v);
+            return '<tr' + (lien ? ' data-href="' + lien + '"' : '') + '>'
+              + '<td><strong>' + sagaDateFR(x.f.date) + '</strong></td>'
+              + '<td style="white-space:nowrap;">' + (x.f.numero
+                  ? sagaEchapper(x.f.numero)
+                  : '<span class="muted">sans numéro</span>') + '</td>'
+              + '<td><div class="name-cell"><span class="tag-avatar">'
+              + sagaEchapper(v.lettre) + '</span> ' + sagaEchapper(v.nom) + '</div></td>'
+              + '<td>' + objet(v) + '</td>'
+              + '<td class="muted">' + sagaDateFR(v.date) + '</td>'
+              + '<td class="num tabular">' + fmtEUR(v.saga) + '</td></tr>';
+          }).join('')
+        + '</tbody></table></div>';
+    }
+
+    var box = document.getElementById('facturesCorps');
+    box.innerHTML = html;
+    initRowLinks(box);
   }
 
   function renderChart(rows) {

@@ -2510,9 +2510,14 @@ function sagaHorodatage(iso) {
 
 /* ============ Versions du CRM ============
    Historique des évolutions, consultable depuis Paramètres. */
-var SAGA_VERSION = '1.31.0';
+var SAGA_VERSION = '1.32.0';
 
 var SAGA_VERSIONS = [
+  { version: '1.32.0', date: '2026-12-18', titre: 'Un récap des factures, et plus aucun live qui semble disparu', points: [
+    'Nouveau bloc « Factures » dans les Rapports : ce qui reste à facturer d’un côté, les factures déjà émises de l’autre, de la plus récente à la plus ancienne, avec leur numéro et la cliente. La facturation se notait déjà ligne par ligne sur chaque fiche, mais il fallait les ouvrir une par une pour savoir où l’on en était.',
+    'Les montants restent recalculés depuis les ventes : le CRM ne retient de la facture que sa date et son numéro, jamais un chiffre recopié qui pourrait dériver.',
+    'La page Lives annonce le nombre de sessions derrière chacun de ses filtres — « En cours (3) · Soldées (12) · Toutes (15) ». Un live entièrement réglé bascule en « Soldée » et sort de la vue par défaut : sans ce compte, il paraissait avoir disparu du CRM alors qu’il était seulement derrière l’onglet d’à côté.'
+  ] },
   { version: '1.31.0', date: '2026-12-13', titre: 'Un export Whatnot contenant deux lives se sépare tout seul', points: [
     'Whatnot n’exporte pas un live mais une période de revenus : le fichier du 10 décembre contenait les deux lives de la journée, celui de l’après-midi et celui du soir. Importé d’un bloc, tout atterrissait sur une seule fiche — une seule date, et surtout les giveaways du soir répartis au prorata sur des clientes qui n’avaient vendu que l’après-midi.',
     'L’import repère maintenant les lives d’un même fichier : au-delà de 90 minutes sans une seule vente, c’est un autre live. Il les annonce avec leurs horaires, leur nombre de ventes, leur CA et leurs codes de dressing, et les prépare l’un après l’autre sans qu’il faille redéposer le fichier ni le découper à la main.',

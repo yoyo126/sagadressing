@@ -95,9 +95,9 @@
           <h2>Sessions récentes</h2>
           <div class="filter-bar">
             <div class="toggle-group" id="statusToggle">
-              <button data-status="open" class="active">En cours</button>
-              <button data-status="done">Soldées</button>
-              <button data-status="all">Toutes</button>
+              <button data-status="open" class="active">En cours<span class="compte-filtre"></span></button>
+              <button data-status="done">Soldées<span class="compte-filtre"></span></button>
+              <button data-status="all">Toutes<span class="compte-filtre"></span></button>
             </div>
           </div>
         </div>
@@ -214,14 +214,24 @@
     var q = document.getElementById('searchLives').value.trim().toLowerCase();
     var filtre = document.querySelector('#statusToggle button.active').dataset.status;
 
-    var lignes = LIVES.slice()
+    /* Les trois compteurs se calculent avant le filtre de statut : un live
+       soldé sort de la vue par défaut, et sans ce compte il semblait avoir
+       disparu du CRM alors qu’il était seulement derrière l’onglet d’à côté. */
+    var trouves = LIVES.slice()
       .sort(function (a, b) { return a.date < b.date ? 1 : -1; })
       .map(function (l) { return { live: l, totaux: sagaTotauxLive(l) }; })
-      .filter(function (x) {
-        var st = statutLive(x.totaux).cle;
-        if (filtre !== 'all' && st !== filtre) return false;
-        return correspond(x.live, q);
-      });
+      .filter(function (x) { return correspond(x.live, q); });
+
+    var compte = { open: 0, done: 0, all: trouves.length };
+    trouves.forEach(function (x) { compte[statutLive(x.totaux).cle]++; });
+    document.querySelectorAll('#statusToggle button').forEach(function (b) {
+      var n = compte[b.dataset.status];
+      b.querySelector('.compte-filtre').textContent = n ? ' (' + n + ')' : '';
+    });
+
+    var lignes = trouves.filter(function (x) {
+      return filtre === 'all' || statutLive(x.totaux).cle === filtre;
+    });
 
     document.getElementById('livesBody').innerHTML = lignes.map(function (x) {
       var t = x.totaux;
