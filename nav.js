@@ -1443,6 +1443,15 @@ function sagaCommandesImportees() {
     (live.articles || []).forEach(function (a) {
       if (a.commande) vues[a.commande] = live.titre || live.id;
     });
+    /* Les giveaways d’un live sont regroupés en une seule ligne, au prorata
+       des ventes : leurs numéros de commande ne tiennent donc pas sur
+       l’article. Sans cette liste, ils échappaient au garde-fou et un export
+       couvrant plusieurs jours les rechargeait en entier sur le nouveau live.
+       C’est ce qui a mis 150 giveaways et 154,48 € sur le live du 08/12/2026,
+       importé deux jours plus tard depuis un export plus large. */
+    (live.commandesGiveaway || []).forEach(function (num) {
+      if (num) vues[num] = live.titre || live.id;
+    });
   });
   return vues;
 }
@@ -1660,8 +1669,15 @@ function sagaLiveDepuisWhatnot(analyse, options) {
     });
   });
 
+  /* Conservés pour que ces giveaways ne reviennent pas au prochain import :
+     ils ne figurent sur aucun article, la ligne étant une part au prorata. */
+  var commandesGiveaway = analyse.giveaways
+    .map(function (g) { return g.commande; })
+    .filter(function (n) { return !!n; });
+
   return {
     id: 'l-' + analyse.date.replace(/-/g, '') + '-' + Date.now().toString(36),
+    commandesGiveaway: commandesGiveaway,
     date: analyse.date,
     titre: options.titre || ('Live du ' + sagaDateLongue(analyse.date)),
     categorie: options.categorie || '',
@@ -2510,9 +2526,14 @@ function sagaHorodatage(iso) {
 
 /* ============ Versions du CRM ============
    Historique des évolutions, consultable depuis Paramètres. */
-var SAGA_VERSION = '1.32.0';
+var SAGA_VERSION = '1.32.1';
 
 var SAGA_VERSIONS = [
+  { version: '1.32.1', date: '2026-12-18', titre: 'Des giveaways déjà importés revenaient se facturer une seconde fois', points: [
+    'Les ventes d’un fichier déjà importé étaient bien reconnues et écartées, grâce à leur numéro de commande. Les giveaways, non : ils sont regroupés en une seule ligne répartie au prorata des ventes, qui ne porte aucun numéro. Un export Whatnot couvrant plusieurs jours rechargeait donc en entier les giveaways des lives précédents sur le nouveau live.',
+    'Conséquence sur le live du 08/12/2026, importé deux jours plus tard depuis un export plus large : 150 giveaways et 154,48 € de port, là où la moyenne d’un live est de 15 €. La cliente en a supporté la totalité, puisque le port des giveaways lui est déduit en entier.',
+    'Les numéros de commande des giveaways sont désormais conservés sur le live. Un giveaway déjà importé est reconnu et listé parmi les lignes écartées, comme une vente. Les lives importés avant ce correctif ne portent pas ces numéros : leurs giveaways restent réimportables, et un live déjà gonflé doit être refait depuis un export limité à sa seule date.'
+  ] },
   { version: '1.32.0', date: '2026-12-18', titre: 'Un récap des factures, et plus aucun live qui semble disparu', points: [
     'Nouveau bloc « Factures » dans les Rapports : ce qui reste à facturer d’un côté, les factures déjà émises de l’autre, de la plus récente à la plus ancienne, avec leur numéro et la cliente. La facturation se notait déjà ligne par ligne sur chaque fiche, mais il fallait les ouvrir une par une pour savoir où l’on en était.',
     'Les montants restent recalculés depuis les ventes : le CRM ne retient de la facture que sa date et son numéro, jamais un chiffre recopié qui pourrait dériver.',
